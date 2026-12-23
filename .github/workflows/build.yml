@@ -35,7 +35,7 @@ jobs:
           cp prebuilt/KeyThemeX.dylib prebuilt/KeyThemeX.plist "$R/Library/MobileSubstrate/DynamicLibraries/"
           cp -R prebuilt/KeyThemeXPrefs.bundle "$R/Library/PreferenceBundles/"
           cp layout/Library/PreferenceLoader/Preferences/KeyThemeXPrefs.plist "$R/Library/PreferenceLoader/Preferences/"
-          chmod 755 "$R/Library/MobileSubstrate/DynamicLibraries/KeyThemeX.dylib" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefs"
+          chmod 755 "$R/Library/MobileSubstrate/DynamicLibraries/KeyThemeX.dylib" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefs" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefsCore"
           find "$R/Library" -type f -name "*.plist" -o -type f -name "*.png" | xargs chmod 644
           sed "s/^Version:.*/Version: ${VERSION}/" control > "$R/DEBIAN/control"
           chmod 644 "$R/DEBIAN/control"; chmod 755 "$R/DEBIAN"

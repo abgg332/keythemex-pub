@@ -7,7 +7,7 @@
 		<key>bundle</key>
 		<string>KeyThemeXPrefs</string>
 		<key>detail</key>
-		<string>KTMRootListController</string>
+		<string>KTMHomeController</string>
 		<key>defaults</key>
 		<string>com.wkk.keythemex</string>
 		<key>cell</key>
