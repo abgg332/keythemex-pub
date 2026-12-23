@@ -75,8 +75,13 @@ jobs:
           rm -rf .theos
           make FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e \
             KeyThemeXPrefsUI_CODESIGN_FLAGS="-S -Hsha1 -Hsha256"
-          BIN=$(find .theos/obj -type f -name KeyThemeXPrefsUI | head -1)
+          # 注意：.theos/obj/debug/arm64e/ 下的是未签名的原始目标文件，
+          # 带签名的是上层 lipo 后的成品，必须取后者。
+          BIN=$(find .theos/obj -type f -name KeyThemeXPrefsUI -not -path '*/arm64e/*' | head -1)
           [ -n "$BIN" ] || { echo "KeyThemeXPrefsUI 未找到"; exit 1; }
+          if ! otool -l "$BIN" | grep -q LC_CODE_SIGNATURE; then
+            echo "KeyThemeXPrefsUI 没有签名段，取错产物了"; exit 1
+          fi
           mkdir -p ../ci-out
           cp "$BIN" ../ci-out/KeyThemeXPrefsUI
           chmod 755 ../ci-out/KeyThemeXPrefsUI
