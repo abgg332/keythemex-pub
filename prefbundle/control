@@ -1,0 +1,9 @@
+Package: com.wkk.keythemexprefs
+Name: KeyThemeXPrefs
+Depends: com.wkk.keythemex, preferenceloader
+Architecture: iphoneos-arm64e
+Version: 1.0-3
+Maintainer: wkk
+Author: wkk
+Section: Tweaks
+Description: KeyThemeX 偏好设置界面。
