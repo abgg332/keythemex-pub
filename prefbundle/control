@@ -2,7 +2,7 @@ Package: com.wkk.keythemexprefs
 Name: KeyThemeXPrefs
 Depends: com.wkk.keythemex, preferenceloader
 Architecture: iphoneos-arm64e
-Version: 1.0-5
+Version: 1.0-6
 Maintainer: wkk
 Author: wkk
 Section: Tweaks
