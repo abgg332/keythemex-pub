@@ -8,21 +8,58 @@ on:
 permissions:
   contents: read
 
-# 逐文件推送会触发一串 run，让它们排队而不是互相取消。
-# cancel-in-progress 必须为 false，否则每个新 run 掐掉上一个 → 全 cancelled 没产物。
 concurrency:
   group: keythemex-build
   cancel-in-progress: false
 
 jobs:
-  build:
+  # RootHide（隐根）：直接移植原版完整 roothide 原生二进制与设置界面，不需要编译。
+  # 用 ubuntu 打包避开 macOS runner 排队。
+  package-roothide:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version from control
+        run: echo "VERSION=$(awk '/^Version:/{print $2; exit}' control)" >> "$GITHUB_ENV"
+
+      - name: Assemble RootHide package
+        run: |
+          set -e
+          R=/tmp/pkg/deb
+          rm -rf /tmp/pkg && mkdir -p "$R/DEBIAN"
+          mkdir -p "$R/Library/MobileSubstrate/DynamicLibraries"
+          mkdir -p "$R/Library/PreferenceBundles"
+          mkdir -p "$R/Library/PreferenceLoader/Preferences"
+          cp prebuilt/KeyThemeX.dylib prebuilt/KeyThemeX.plist "$R/Library/MobileSubstrate/DynamicLibraries/"
+          cp -R prebuilt/KeyThemeXPrefs.bundle "$R/Library/PreferenceBundles/"
+          cp layout/Library/PreferenceLoader/Preferences/KeyThemeXPrefs.plist "$R/Library/PreferenceLoader/Preferences/"
+          chmod 755 "$R/Library/MobileSubstrate/DynamicLibraries/KeyThemeX.dylib" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefs"
+          find "$R/Library" -type f -name "*.plist" -o -type f -name "*.png" | xargs chmod 644
+          sed "s/^Version:.*/Version: ${VERSION}/" control > "$R/DEBIAN/control"
+          chmod 644 "$R/DEBIAN/control"; chmod 755 "$R/DEBIAN"
+          mkdir -p packages
+          dpkg-deb --root-owner-group -Zgzip -b "$R" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb"
+          ls -l packages
+
+      - name: Upload RootHide package
+        uses: actions/upload-artifact@v4
+        with:
+          name: keythemex-roothide
+          path: packages/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
+  # 无根（rootless）：从逆向源码用 Theos 编译（arm64 + arm64e）
+  build-rootless:
     runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Read version from control
-        run: echo "VERSION=$(awk '/^Version:/{print $2; exit}' tweak/control)" >> "$GITHUB_ENV"
+        run: echo "VERSION=$(awk '/^Version:/{print $2; exit}' control)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
         run: brew install ldid dpkg
@@ -35,6 +72,7 @@ jobs:
       - name: Install iPhoneOS SDK
         run: |
           mkdir -p "$THEOS/sdks"
+          PRIMARY="${{ github.server_url }}/${{ github.repository }}/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
           PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
           FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
           ok=0
@@ -55,7 +93,6 @@ jobs:
           tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
           ls "$THEOS/sdks"
 
-      # rootless：arm64 + arm64e，装到 /var/jb
       - name: Build rootless package
         run: |
           rm -rf .theos obj packages tweak/.theos prefbundle/.theos
@@ -70,51 +107,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: keythemex-rootless
-          path: packages/*.deb
-          if-no-files-found: error
-          retention-days: 30
-
-      # roothide（隐根）：arm64e，装到 .jbroot
-      - name: Reinstall Theos (roothide fork)
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          rm -rf ~/theos "$THEOS"
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)" \
-            || echo "== roothide 安装脚本的 SDK 步骤失败，继续自己补"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/theos/sdks"
-          if [ ! -d "$HOME/theos/sdks/iPhoneOS16.5.sdk" ]; then
-            PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
-            FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-            ok=0
-            for i in 1 2 3 4 5 6 7 8; do
-              for URL in "$PRIMARY" "$FALLBACK"; do
-                if curl -fL --retry 2 --retry-delay 4 --retry-all-errors --connect-timeout 30 -o /tmp/sdk2.tar.xz "$URL" \
-                   && tar -tJf /tmp/sdk2.tar.xz >/dev/null 2>&1; then ok=1; break; fi
-                rm -f /tmp/sdk2.tar.xz; sleep 8
-              done
-              [ "$ok" = "1" ] && break
-              sleep 15
-            done
-            [ "$ok" = "1" ] || { echo "roothide SDK 补齐失败"; exit 1; }
-            tar -xJf /tmp/sdk2.tar.xz -C "$HOME/theos/sdks"
-          fi
-
-      - name: Build roothide package
-        run: |
-          rm -rf .theos obj packages tweak/.theos prefbundle/.theos
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e
-          ls -l packages
-          for f in packages/*.deb; do
-            mv "$f" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb"
-          done
-          ls -l packages
-
-      - name: Upload roothide package
-        uses: actions/upload-artifact@v4
-        with:
-          name: keythemex-roothide
           path: packages/*.deb
           if-no-files-found: error
           retention-days: 30
