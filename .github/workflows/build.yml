@@ -16,7 +16,7 @@ concurrency:
 # 原版完整 tweak dylib + 原版设置内核（KeyThemeXPrefsCore）直接从 prebuilt 移植，不需要编译。
 jobs:
   build-roothide:
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - name: Checkout
         uses: actions/checkout@v4
