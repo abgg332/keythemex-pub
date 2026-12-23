@@ -62,11 +62,14 @@ jobs:
           cd prefs-src
           rm -rf .theos
           make FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e
-          BIN=$(find .theos/obj -type f -name KeyThemeXPrefs -print -quit)
+          # 取最终已签名产物（非 arm64e 子目录下的未合并/未签名中间文件）
+          BIN=$(find .theos/obj -type f -name KeyThemeXPrefs -not -path '*/arm64e/*' | head -1)
+          [ -n "$BIN" ] || BIN=$(find .theos/obj -type f -name KeyThemeXPrefs | head -1)
           [ -n "$BIN" ] || { echo "KeyThemeXPrefs 未找到"; exit 1; }
           echo "PREFS_BIN=$PWD/$BIN" >> "$GITHUB_ENV"
           ls -l "$BIN"
           lipo -info "$BIN"
+          otool -l "$BIN" | grep -A2 LC_CODE_SIGNATURE | head -4
 
       - name: Assemble RootHide package
         run: |
