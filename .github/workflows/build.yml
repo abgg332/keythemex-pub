@@ -16,7 +16,10 @@ concurrency:
 # 原版完整 tweak dylib + 原版设置内核（KeyThemeXPrefsCore）直接从 prebuilt 移植，不需要编译。
 jobs:
   build-roothide:
-    runs-on: macos-15-intel
+    runs-on: macos-15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_ANALYTICS: 1
     steps:
       - name: Checkout
         uses: actions/checkout@v4
