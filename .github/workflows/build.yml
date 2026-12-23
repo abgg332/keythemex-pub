@@ -34,7 +34,8 @@ jobs:
         run: |
           set -e
           git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          export THEOS="$HOME/theos"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
           mkdir -p "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
 
           PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
