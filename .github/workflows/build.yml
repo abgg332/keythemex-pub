@@ -62,11 +62,7 @@ jobs:
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ARCHS="arm64 arm64e"
           ls -l packages
           for f in packages/*.deb; do
-            n=$(basename "$f")
-            case "$n" in
-              KeyThemeXPrefs*) mv "$f" "packages/KeyThemeXPrefs-${VERSION}-无根rootless-arm64-arm64e.deb" ;;
-              *) mv "$f" "packages/KeyThemeX-${VERSION}-无根rootless-arm64-arm64e.deb" ;;
-            esac
+            mv "$f" "packages/KeyThemeX-${VERSION}-无根rootless-arm64-arm64e.deb"
           done
           ls -l packages
 
@@ -111,11 +107,7 @@ jobs:
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e
           ls -l packages
           for f in packages/*.deb; do
-            n=$(basename "$f")
-            case "$n" in
-              KeyThemeXPrefs*) mv "$f" "packages/KeyThemeXPrefs-${VERSION}-RootHide原生-arm64e.deb" ;;
-              *) mv "$f" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb" ;;
-            esac
+            mv "$f" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb"
           done
           ls -l packages
 

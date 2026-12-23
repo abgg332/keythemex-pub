@@ -1,0 +1,9 @@
+Package: com.wkk.keythemex
+Name: KeyThemeX
+Depends: mobilesubstrate (>= 0.9.5000), preferenceloader
+Architecture: iphoneos-arm64e
+Version: 1.0-3
+Maintainer: wkk
+Author: wkk
+Section: Tweaks
+Description: 原生键盘皮肤美化，适配26键与9键，含设置界面。
