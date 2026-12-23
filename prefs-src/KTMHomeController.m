@@ -2,11 +2,6 @@
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 
-// iOS 16 精简过的 Preferences 头文件里没有暴露这个私有方法
-@interface PSListController (KTMPrivate)
-- (NSArray *)loadSpecifiersFromPlistName:(NSString *)name specifiers:(NSArray *)specifiers;
-@end
-
 // 皮肤选择/液态键盘参数都写在 com.wkk.keythemex.plist，皮肤图案本身是 dylib 内代码绘制
 static NSString * const kKTMPrefsDir  = @"/var/mobile/Library/Preferences";
 static NSString * const kKTMPrefsFile = @"/var/mobile/Library/Preferences/com.wkk.keythemex.plist";
@@ -15,14 +10,16 @@ static NSString * const kKTMPrefsFile = @"/var/mobile/Library/Preferences/com.wk
 
 + (void)load
 {
-    // 根页面自己重建（去掉原版顶部大图、补皮肤路径/Filza 跳转），
+    // 根页面自己重建（去掉原版顶部大图、补皮肤路径 / Filza 跳转），
     // 「液态键盘」子页仍复用原版二进制里的 KTMLiquidGlassController：
-    // 这里把原版二进制改名成 KeyThemeXPrefsCore 后 dlopen 进来，注册它的类。
+    // 原版二进制在 bundle 内改名为 KeyThemeXPrefsCore，这里 dlopen 进来注册它的类。
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        NSBundle *b = [NSBundle bundleForClass:[self class]];
-        NSString *p = [b pathForResource:@"KeyThemeXPrefsCore" ofType:nil];
-        if (!p.length) p = @"/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefsCore";
+        NSString *dir = [[NSBundle bundleForClass:[self class]] bundlePath];
+        NSString *p = [dir stringByAppendingPathComponent:@"KeyThemeXPrefsCore"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:p]) {
+            p = @"/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefsCore";
+        }
         void *h = dlopen(p.fileSystemRepresentation, RTLD_NOW | RTLD_GLOBAL);
         if (!h) {
             NSLog(@"[KeyThemeX] dlopen core failed: %s", dlerror());
@@ -46,9 +43,14 @@ static NSString * const kKTMPrefsFile = @"/var/mobile/Library/Preferences/com.wk
     return g;
 }
 
-- (NSArray *)buildSpecifiers
+- (NSMutableArray *)specifiers
 {
-    NSArray *raw = [self loadSpecifiersFromPlistName:@"Root" specifiers:nil];
+    if (_specifiers) return _specifiers;
+
+    // Root.plist 里那几行（启用开关 / 选择皮肤 / 液态键盘入口）交给
+    // PSListController 原生流程解析，默认值回调等由它设好。
+    NSArray *raw = [super specifiers];
+
     PSSpecifier *enabled = nil, *skin = nil, *liquid = nil;
     for (PSSpecifier *s in raw) {
         NSString *key = [s propertyForKey:@"key"];
@@ -58,58 +60,53 @@ static NSString * const kKTMPrefsFile = @"/var/mobile/Library/Preferences/com.wk
         else if ([detail isKindOfClass:[NSString class]] && [detail isEqualToString:@"KTMLiquidGlassController"]) liquid = s;
     }
 
+    BOOL hasLiquid = (NSClassFromString(@"KTMLiquidGlassController") != nil);
+
     NSMutableArray *a = [NSMutableArray array];
 
     [a addObject:[self groupSpec:@"KeyThemeX" footer:@"修改后立即生效，无需注销。"]];
 
     if (enabled) [a addObject:enabled];
 
-    NSString *skinFooter = [NSString stringWithFormat:@"皮肤目录：%@\n配置文件：%@（皮肤图案由插件内置代码绘制）",
-                            kKTMPrefsDir, kKTMPrefsFile];
-    [a addObject:[self groupSpec:@"" footer:skinFooter]];
+    if (skin) {
+        [a addObject:[self groupSpec:@"皮肤" footer:
+            [NSString stringWithFormat:@"皮肤配置文件：%@（皮肤图案由插件内置代码绘制）", kKTMPrefsFile]]];
+        [a addObject:skin];
 
-    if (skin) [a addObject:skin];
+        // 皮肤路径行：直接显示配置文件路径
+        PSSpecifier *pathSpec = [PSSpecifier preferenceSpecifierNamed:@"皮肤路径"
+                                                               target:self
+                                                                  set:NULL
+                                                                  get:@selector(skinPathValue:)
+                                                               detail:nil
+                                                                 cell:PSStaticTextCell
+                                                                 edit:nil];
+        [a addObject:pathSpec];
 
-    // 皮肤路径行：直接显示路径文本
-    PSSpecifier *pathSpec = [PSSpecifier preferenceSpecifierNamed:@"皮肤路径"
-                                                           target:self
-                                                              set:NULL
-                                                              get:@selector(skinPathValue:)
-                                                           detail:nil
-                                                             cell:PSStaticTextCell
-                                                             edit:nil];
-    [pathSpec setProperty:kKTMPrefsDir forKey:@"ktmPath"];
-    [a addObject:pathSpec];
-
-    // Filza 跳转按钮
-    PSSpecifier *filza = [PSSpecifier preferenceSpecifierNamed:@"在 Filza 中打开路径"
-                                                        target:self
-                                                           set:NULL
-                                                           get:NULL
-                                                        detail:nil
-                                                          cell:PSButtonCell
-                                                          edit:nil];
-    [filza setButtonAction:@selector(openSkinPath:)];
-    [a addObject:filza];
-
-    [a addObject:[self groupSpec:@"液态键盘" footer:nil]];
-
-    if (liquid) [a addObject:liquid];
-
-    return a;
-}
-
-- (NSArray *)specifiers
-{
-    if (!_specifiers) {
-        _specifiers = (NSMutableArray *)[self buildSpecifiers];
+        // Filza 跳转按钮：跳到皮肤配置文件所在目录
+        PSSpecifier *filza = [PSSpecifier preferenceSpecifierNamed:@"在 Filza 中打开路径"
+                                                            target:self
+                                                               set:NULL
+                                                               get:NULL
+                                                            detail:nil
+                                                              cell:PSButtonCell
+                                                              edit:nil];
+        [filza setButtonAction:@selector(openSkinPath:)];
+        [a addObject:filza];
     }
+
+    if (liquid) {
+        [a addObject:[self groupSpec:@"液态键盘" footer:hasLiquid ? nil : @"原版设置内核未加载，液态键盘设置不可用。"]];
+        if (hasLiquid) [a addObject:liquid];
+    }
+
+    _specifiers = a;
     return _specifiers;
 }
 
 - (id)skinPathValue:(PSSpecifier *)spec
 {
-    return kKTMPrefsDir;
+    return kKTMPrefsFile;
 }
 
 - (void)openSkinPath:(PSSpecifier *)spec
@@ -128,12 +125,11 @@ static NSString * const kKTMPrefsFile = @"/var/mobile/Library/Preferences/com.wk
 
 - (void)openFilzaPath:(NSString *)path
 {
-    // Filza 官方 URL 格式：filza://view/路径（路径做严格百分号编码）
+    // Filza 官方 URL 格式：filza://view/路径（路径做百分号编码）
     NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:
         @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/"];
     NSString *enc = [path stringByAddingPercentEncodingWithAllowedCharacters:allowed];
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"filza://view%@", enc]];
-    if (!url) url = [NSURL URLWithString:[NSString stringWithFormat:@"filza://%@", enc]];
     if (!url) return;
 
     UIApplication *app = [UIApplication sharedApplication];
