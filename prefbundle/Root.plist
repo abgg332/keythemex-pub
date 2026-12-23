@@ -90,16 +90,6 @@
 		</dict>
 		<dict>
 			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>label</key>
-			<string>液态键盘</string>
-			<key>detail</key>
-			<string>KTMLiquidGlassController</string>
-			<key>isController</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
 			<string>PSHeaderCell</string>
 			<key>label</key>
 			<string>按键特效</string>

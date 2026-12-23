@@ -10,4 +10,12 @@
     return self;
 }
 
+- (NSArray *)specifiers
+{
+    if (!_specifiers) {
+        _specifiers = [self loadSpecifiersFromPlistName:@"Root" specifiers:nil];
+    }
+    return _specifiers;
+}
+
 @end

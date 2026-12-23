@@ -2,7 +2,7 @@ Package: com.wkk.keythemex
 Name: KeyThemeX
 Depends: mobilesubstrate (>= 0.9.5000), preferenceloader
 Architecture: iphoneos-arm64e
-Version: 1.0-3
+Version: 1.0-4
 Maintainer: wkk
 Author: wkk
 Section: Tweaks
