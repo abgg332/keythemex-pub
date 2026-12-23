@@ -12,47 +12,10 @@ concurrency:
   group: keythemex-build
   cancel-in-progress: false
 
+# 只出隐根（RootHide）包：设置 bundle 走 RootHide Theos 在 CI 上编译（arm64e），
+# 原版完整 tweak dylib + 原版设置内核（KeyThemeXPrefsCore）直接从 prebuilt 移植，不需要编译。
 jobs:
-  # RootHide（隐根）：直接移植原版完整 roothide 原生二进制与设置界面，不需要编译。
-  # 用 ubuntu 打包避开 macOS runner 排队。
-  package-roothide:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Read version from control
-        run: echo "VERSION=$(awk '/^Version:/{print $2; exit}' control)" >> "$GITHUB_ENV"
-
-      - name: Assemble RootHide package
-        run: |
-          set -e
-          R=/tmp/pkg/deb
-          rm -rf /tmp/pkg && mkdir -p "$R/DEBIAN"
-          mkdir -p "$R/Library/MobileSubstrate/DynamicLibraries"
-          mkdir -p "$R/Library/PreferenceBundles"
-          mkdir -p "$R/Library/PreferenceLoader/Preferences"
-          cp prebuilt/KeyThemeX.dylib prebuilt/KeyThemeX.plist "$R/Library/MobileSubstrate/DynamicLibraries/"
-          cp -R prebuilt/KeyThemeXPrefs.bundle "$R/Library/PreferenceBundles/"
-          cp layout/Library/PreferenceLoader/Preferences/KeyThemeXPrefs.plist "$R/Library/PreferenceLoader/Preferences/"
-          chmod 755 "$R/Library/MobileSubstrate/DynamicLibraries/KeyThemeX.dylib" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefs" "$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefsCore"
-          find "$R/Library" -type f -name "*.plist" -o -type f -name "*.png" | xargs chmod 644
-          sed "s/^Version:.*/Version: ${VERSION}/" control > "$R/DEBIAN/control"
-          chmod 644 "$R/DEBIAN/control"; chmod 755 "$R/DEBIAN"
-          mkdir -p packages
-          dpkg-deb --root-owner-group -Zgzip -b "$R" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb"
-          ls -l packages
-
-      - name: Upload RootHide package
-        uses: actions/upload-artifact@v4
-        with:
-          name: keythemex-roothide
-          path: packages/*.deb
-          if-no-files-found: error
-          retention-days: 30
-
-  # 无根（rootless）：从逆向源码用 Theos 编译（arm64 + arm64e）
-  build-rootless:
+  build-roothide:
     runs-on: macos-15
     steps:
       - name: Checkout
@@ -64,49 +27,79 @@ jobs:
       - name: Install dependencies
         run: brew install ldid dpkg
 
-      - name: Install Theos (standard)
+      - name: Install RootHide Theos
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git clone --recursive https://github.com/theos/theos.git ~/theos
+          rm -rf ~/theos
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)" \
+            || echo "== roothide 安装脚本的 SDK 步骤失败，继续自己补"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-
-      - name: Install iPhoneOS SDK
-        run: |
-          mkdir -p "$THEOS/sdks"
-          PRIMARY="${{ github.server_url }}/${{ github.repository }}/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
-          PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
-          FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-          ok=0
-          for i in 1 2 3 4 5 6 7 8 9 10; do
-            for URL in "$PRIMARY" "$FALLBACK"; do
-              echo "== SDK 下载 第 $i 轮 $URL"
-              if curl -fL --retry 2 --retry-delay 4 --retry-all-errors --connect-timeout 30 -o /tmp/sdk.tar.xz "$URL" \
-                 && tar -tJf /tmp/sdk.tar.xz >/dev/null 2>&1; then
-                ok=1; break
-              fi
-              rm -f /tmp/sdk.tar.xz
-              sleep 8
+          mkdir -p "$HOME/theos/sdks"
+          if [ ! -d "$HOME/theos/sdks/iPhoneOS16.5.sdk" ]; then
+            PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
+            FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
+            ok=0
+            for i in 1 2 3 4 5 6 7 8; do
+              for URL in "$PRIMARY" "$FALLBACK"; do
+                if curl -fL --retry 2 --retry-delay 4 --retry-all-errors --connect-timeout 30 -o /tmp/sdk2.tar.xz "$URL" \
+                   && tar -tJf /tmp/sdk2.tar.xz >/dev/null 2>&1; then ok=1; break; fi
+                rm -f /tmp/sdk2.tar.xz; sleep 8
+              done
+              [ "$ok" = "1" ] && break
+              sleep 15
             done
-            [ "$ok" = "1" ] && break
-            sleep 20
-          done
-          [ "$ok" = "1" ] || { echo "SDK 下载失败"; exit 1; }
-          tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
-          ls "$THEOS/sdks"
+            [ "$ok" = "1" ] || { echo "roothide SDK 补齐失败"; exit 1; }
+            tar -xJf /tmp/sdk2.tar.xz -C "$HOME/theos/sdks"
+          fi
 
-      - name: Build rootless package
+      - name: Build KeyThemeXPrefs bundle (RootHide, arm64e)
         run: |
-          rm -rf .theos obj packages tweak/.theos prefbundle/.theos
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ARCHS="arm64 arm64e"
-          ls -l packages
-          for f in packages/*.deb; do
-            mv "$f" "packages/KeyThemeX-${VERSION}-无根rootless-arm64-arm64e.deb"
-          done
+          set -e
+          cd prefs-src
+          rm -rf .theos
+          make FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e
+          BIN=$(find .theos/obj -type f -name KeyThemeXPrefs -print -quit)
+          [ -n "$BIN" ] || { echo "KeyThemeXPrefs 未找到"; exit 1; }
+          echo "PREFS_BIN=$PWD/$BIN" >> "$GITHUB_ENV"
+          ls -l "$BIN"
+          lipo -info "$BIN"
+
+      - name: Assemble RootHide package
+        run: |
+          set -e
+          R=/tmp/pkg/deb
+          rm -rf /tmp/pkg && mkdir -p "$R/DEBIAN"
+          mkdir -p "$R/Library/MobileSubstrate/DynamicLibraries"
+          mkdir -p "$R/Library/PreferenceBundles"
+          mkdir -p "$R/Library/PreferenceLoader/Preferences"
+
+          cp prebuilt/KeyThemeX.dylib prebuilt/KeyThemeX.plist "$R/Library/MobileSubstrate/DynamicLibraries/"
+          cp -R prebuilt/KeyThemeXPrefs.bundle "$R/Library/PreferenceBundles/"
+
+          B="$R/Library/PreferenceBundles/KeyThemeXPrefs.bundle"
+          # CI 编译出的新设置界面（去掉顶部大图 + 皮肤路径 + Filza 跳转）
+          cp "$PREFS_BIN" "$B/KeyThemeXPrefs"
+          cp prefs-src/Info.plist "$B/Info.plist"
+          plutil -replace CFBundleShortVersionString -string "$VERSION" "$B/Info.plist"
+          plutil -replace CFBundleVersion -string "$VERSION" "$B/Info.plist"
+
+          cp layout/Library/PreferenceLoader/Preferences/KeyThemeXPrefs.plist "$R/Library/PreferenceLoader/Preferences/"
+
+          chmod 755 "$R/Library/MobileSubstrate/DynamicLibraries/KeyThemeX.dylib" "$B/KeyThemeXPrefs" "$B/KeyThemeXPrefsCore"
+          find "$R/Library" -type f \( -name "*.plist" -o -name "*.png" \) -exec chmod 644 {} \;
+
+          sed "s/^Version:.*/Version: ${VERSION}/" control > "$R/DEBIAN/control"
+          chmod 644 "$R/DEBIAN/control"; chmod 755 "$R/DEBIAN"
+
+          mkdir -p packages
+          dpkg-deb --root-owner-group -Zgzip -b "$R" "packages/KeyThemeX-${VERSION}-RootHide原生-arm64e.deb"
           ls -l packages
 
-      - name: Upload rootless package
+      - name: Upload RootHide package
         uses: actions/upload-artifact@v4
         with:
-          name: keythemex-rootless
+          name: keythemex-roothide
           path: packages/*.deb
           if-no-files-found: error
           retention-days: 30
