@@ -12,14 +12,12 @@ concurrency:
   group: keythemex-build
   cancel-in-progress: false
 
-# 只出隐根（RootHide）包：设置 bundle 走 RootHide Theos 在 CI 上编译（arm64e），
-# 原版完整 tweak dylib + 原版设置内核（KeyThemeXPrefsCore）直接从 prebuilt 移植，不需要编译。
+# 只出隐根（RootHide）包：设置 bundle 用 Theos 在 CI 上编译（Linux 工具链 + iOS 16.5 SDK），
+# 并按 iOS 15+ 要求做双哈希代码签名（sha1 + sha256 双 CodeDirectory），否则设备会判定
+# bundle 损坏无法加载。原版 tweak dylib 与设置内核 KeyThemeXPrefsCore 直接从 prebuilt 移植。
 jobs:
   build-roothide:
-    runs-on: macos-15
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_ANALYTICS: 1
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -28,48 +26,59 @@ jobs:
         run: echo "VERSION=$(awk '/^Version:/{print $2; exit}' control)" >> "$GITHUB_ENV"
 
       - name: Install dependencies
-        run: brew install ldid dpkg
-
-      - name: Install RootHide Theos
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          rm -rf ~/theos
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)" \
-            || echo "== roothide 安装脚本的 SDK 步骤失败，继续自己补"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/theos/sdks"
-          if [ ! -d "$HOME/theos/sdks/iPhoneOS16.5.sdk" ]; then
-            PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
-            FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-            ok=0
-            for i in 1 2 3 4 5 6 7 8; do
-              for URL in "$PRIMARY" "$FALLBACK"; do
-                if curl -fL --retry 2 --retry-delay 4 --retry-all-errors --connect-timeout 30 -o /tmp/sdk2.tar.xz "$URL" \
-                   && tar -tJf /tmp/sdk2.tar.xz >/dev/null 2>&1; then ok=1; break; fi
-                rm -f /tmp/sdk2.tar.xz; sleep 8
-              done
-              [ "$ok" = "1" ] && break
-              sleep 15
-            done
-            [ "$ok" = "1" ] || { echo "roothide SDK 补齐失败"; exit 1; }
-            tar -xJf /tmp/sdk2.tar.xz -C "$HOME/theos/sdks"
-          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 llvm-18 lld-18 make xz-utils
 
-      - name: Build KeyThemeXPrefs bundle (RootHide, arm64e)
+      - name: Install Theos + SDK
+        run: |
+          set -e
+          git clone --depth 1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+          mkdir -p "$THEOS/sdks" "$THEOS/toolchain/linux/iphone/bin"
+
+          PRIMARY="https://github.com/abgg332/driftisland-pub/releases/download/sdk-cache/iPhoneOS16.5.sdk.tar.xz"
+          FALLBACK="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
+          ok=0
+          for url in "$PRIMARY" "$FALLBACK"; do
+            if curl -fL --connect-timeout 30 -o /tmp/sdk.tar.xz "$url" && tar -tJf /tmp/sdk.tar.xz >/dev/null 2>&1; then ok=1; break; fi
+          done
+          [ "$ok" = "1" ] || { echo "SDK 下载失败"; exit 1; }
+          tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+
+          # ldid（支持 -Hsha1 -Hsha256 双哈希签名，来自 Theos 官方 Linux 工具链）
+          curl -fL --connect-timeout 30 -o /tmp/tc.tar.xz "https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz"
+          tar -xJf /tmp/tc.tar.xz -C "$THEOS/toolchain" linux/iphone/bin/ldid
+          B="$THEOS/toolchain/linux/iphone/bin"
+          chmod +x "$B/ldid"
+          ln -sf /usr/bin/clang-18        "$B/clang"
+          ln -sf /usr/bin/clang++-18      "$B/clang++"
+          ln -sf /usr/bin/ld64.lld-18     "$B/ld"
+          ln -sf /usr/bin/llvm-ar-18      "$B/ar"
+          ln -sf /usr/bin/llvm-lipo-18    "$B/lipo"
+          ln -sf /usr/bin/llvm-ar-18      "$B/llvm-ar"
+          ln -sf /usr/bin/llvm-lipo-18    "$B/llvm-lipo"
+          ln -sf /usr/bin/llvm-nm-18      "$B/llvm-nm"
+          ln -sf /usr/bin/llvm-objcopy-18 "$B/llvm-objcopy"
+          ln -sf /usr/bin/llvm-objdump-18 "$B/llvm-objdump"
+          ln -sf /usr/bin/llvm-readelf-18 "$B/llvm-readelf"
+          ln -sf /usr/bin/llvm-strip-18   "$B/llvm-strip"
+          ln -sf /usr/bin/llvm-strip-18   "$B/strip"
+          "$B/ldid" -h 2>&1 | head -1 || true
+
+      - name: Build KeyThemeXPrefs bundle (RootHide, 双哈希签名)
         run: |
           set -e
           cd prefs-src
           rm -rf .theos
-          make FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide ARCHS=arm64e
-          # 取最终已签名产物（非 arm64e 子目录下的未合并/未签名中间文件）
-          BIN=$(find .theos/obj -type f -name KeyThemeXPrefs -not -path '*/arm64e/*' | head -1)
+          make FINALPACKAGE=1 ARCHS=arm64 \
+            KeyThemeXPrefs_CODESIGN_FLAGS="-S -Hsha1 -Hsha256" \
+            LDFLAGS="-fuse-ld=/usr/bin/ld64.lld-18 -Wl,-platform_version,ios,14.0,16.5 -Wl,-install_name,/Library/PreferenceBundles/KeyThemeXPrefs.bundle/KeyThemeXPrefsUI"
+          BIN=$(find .theos/obj -type f -name KeyThemeXPrefs -not -path '*/arm64/*' | head -1)
           [ -n "$BIN" ] || BIN=$(find .theos/obj -type f -name KeyThemeXPrefs | head -1)
           [ -n "$BIN" ] || { echo "KeyThemeXPrefs 未找到"; exit 1; }
           echo "PREFS_BIN=$PWD/$BIN" >> "$GITHUB_ENV"
           ls -l "$BIN"
-          lipo -info "$BIN"
-          otool -l "$BIN" | grep -A2 LC_CODE_SIGNATURE | head -4
 
       - name: Assemble RootHide package
         run: |
@@ -87,8 +96,14 @@ jobs:
           # CI 编译出的新设置界面（去掉顶部大图 + 皮肤路径 + Filza 跳转）
           cp "$PREFS_BIN" "$B/KeyThemeXPrefs"
           cp prefs-src/Info.plist "$B/Info.plist"
-          plutil -replace CFBundleShortVersionString -string "$VERSION" "$B/Info.plist"
-          plutil -replace CFBundleVersion -string "$VERSION" "$B/Info.plist"
+          python3 - "$VERSION" "$B/Info.plist" <<'PY'
+          import plistlib, sys
+          ver, path = sys.argv[1], sys.argv[2]
+          d = plistlib.load(open(path, 'rb'))
+          d['CFBundleShortVersionString'] = ver
+          d['CFBundleVersion'] = ver
+          plistlib.dump(d, open(path, 'wb'))
+          PY
 
           cp layout/Library/PreferenceLoader/Preferences/KeyThemeXPrefs.plist "$R/Library/PreferenceLoader/Preferences/"
 
